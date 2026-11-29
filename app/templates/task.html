@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>巡检任务 {{ task_no }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>巡检任务 <span id="task-no">{{ task_no }}</span></h1>
+  <a class="back" href="/">← 返回目录选择</a>
+</header>
+
+<main>
+  <section class="card">
+    <h2>任务状态</h2>
+    <dl class="meta">
+      <dt>任务号</dt><dd id="m-no">-</dd>
+      <dt>日志目录</dt><dd id="m-dir">-</dd>
+      <dt>状态</dt><dd id="m-status">-</dd>
+      <dt>退出码</dt><dd id="m-exit">-</dd>
+      <dt>命中总数</dt><dd id="m-hits">-</dd>
+      <dt>创建时间</dt><dd id="m-created">-</dd>
+      <dt>开始时间</dt><dd id="m-started">-</dd>
+      <dt>结束时间</dt><dd id="m-ended">-</dd>
+      <dt>参数</dt><dd id="m-params">-</dd>
+      <dt>错误信息</dt><dd id="m-error">-</dd>
+    </dl>
+    <div id="recover-tip" class="tip" hidden></div>
+  </section>
+
+  <section class="card">
+    <h2>命中的错误行（逐步查看，支持 ← / → 切换）</h2>
+    <div class="pager">
+      <button id="prev-hit">← 上一条</button>
+      <span>第 <b id="hit-pos">0</b> / <b id="hit-total">0</b> 条</span>
+      <button id="next-hit">下一条 →</button>
+      <label class="jump">跳转到
+        <input type="number" id="jump-to" min="1" style="width:80px">
+        <button id="jump-btn">Go</button>
+      </label>
+    </div>
+    <div class="hit-box">
+      <div id="hit-loc" class="hit-loc">尚未加载命中行</div>
+      <pre id="hit-content" class="hit-content"></pre>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>完整输出
+      <button id="refresh-output" class="small">刷新</button>
+      <label class="small-label"><input type="checkbox" id="auto-scroll" checked> 自动滚动到底部</label>
+    </h2>
+    <pre id="output" class="output"></pre>
+  </section>
+</main>
+<script>window.TASK_NO = {{ task_no|tojson }};</script>
+<script src="/static/task.js"></script>
+</body>
+</html>

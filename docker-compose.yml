@@ -1,0 +1,39 @@
+services:
+  web:
+    build: .
+    image: log-inspector:latest
+    container_name: log-inspector-web
+    environment:
+      DATA_DIR: /data
+      LOG_ROOT: /logs
+      INSPECT_SCRIPT: /app/scripts/inspect_logs.py
+    ports:
+      - "8000:8000"
+    volumes:
+      - inspector-data:/data
+      - ./samples:/logs:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  worker:
+    image: log-inspector:latest
+    container_name: log-inspector-worker
+    command: ["python", "-I", "/app/app/worker.py"]
+    environment:
+      DATA_DIR: /data
+      LOG_ROOT: /logs
+      INSPECT_SCRIPT: /app/scripts/inspect_logs.py
+      WORKER_POLL_INTERVAL: "1"
+    volumes:
+      - inspector-data:/data
+      - ./samples:/logs:ro
+    restart: unless-stopped
+    depends_on:
+      - web
+
+volumes:
+  inspector-data:

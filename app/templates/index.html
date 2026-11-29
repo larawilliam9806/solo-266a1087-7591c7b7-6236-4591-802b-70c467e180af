@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>日志巡检 - 选择目录</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>日志巡检平台</h1>
+  <div class="root">日志根目录：<code>{{ log_root }}</code></div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>1. 选择样例日志目录</h2>
+    <table id="dir-table">
+      <thead><tr><th>目录（相对路径）</th><th>最近一次巡检</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for d in dirs %}
+        <tr>
+          <td class="dir-name" style="padding-left:{{ d.depth * 18 }}px">
+            📁 {{ d.name }}
+          </td>
+          <td class="latest" data-rel="{{ d.rel }}">查询中…</td>
+          <td>
+            <button class="select-btn" data-rel="{{ d.rel }}" data-name="{{ d.name }}">选择并启动</button>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="3">日志根目录下没有找到 .log/.txt 文件</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card" id="launch-card" hidden>
+    <h2>2. 启动巡检</h2>
+    <p>已选目录：<code id="selected-dir"></code></p>
+    <div class="form-grid">
+      <label>每行扫描停顿（秒，放慢扫描）
+        <input type="number" id="delay" value="0.2" min="0" step="0.1">
+      </label>
+      <label>第 N 个命中后报错退出（0=不报错）
+        <input type="number" id="fail-at" value="0" min="0" step="1">
+      </label>
+      <label>命中正则
+        <input type="text" id="pattern" value="ERROR|FATAL|Exception">
+      </label>
+    </div>
+    <div class="actions">
+      <button id="start-btn" class="primary">启动巡检</button>
+      <span id="start-msg" class="msg"></span>
+    </div>
+  </section>
+</main>
+<script src="/static/index.js"></script>
+</body>
+</html>
