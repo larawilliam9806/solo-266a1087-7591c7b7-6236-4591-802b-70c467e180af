@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     heartbeat_at REAL,
     pid INTEGER,
     output_file TEXT,
+    -- 已确认完整写出的输出字节数：超过该水位的内容可能是写失败时残留的
+    -- 截断尾行，网页只展示该水位之内的内容
+    output_size INTEGER NOT NULL DEFAULT 0,
     params TEXT NOT NULL DEFAULT '{}'
 );
 
@@ -85,6 +88,10 @@ def init_db():
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
     if "params" not in cols:
         conn.execute("ALTER TABLE tasks ADD COLUMN params TEXT NOT NULL DEFAULT '{}'")
+    if "output_size" not in cols:
+        conn.execute(
+            "ALTER TABLE tasks ADD COLUMN output_size INTEGER NOT NULL DEFAULT 0"
+        )
     conn.commit()
 
 
@@ -141,7 +148,11 @@ def create_task(log_dir: str, params: dict | None = None):
         # 并发下唯一部分索引兜底
         conn.rollback()
         return get_active_task(log_dir), False
-    out.touch()
+    try:
+        # 输出文件建不出来不应让任务创建失败：worker 执行时会再次尝试并落失败原因
+        out.touch()
+    except OSError as exc:
+        print(f"[storage] 预建输出文件失败（任务仍会创建）: {exc!r}", flush=True)
     return get_task_by_no(task_no), True
 
 
@@ -170,11 +181,27 @@ def claim_next_task(pid: int):
     return get_task_by_no(row["task_no"])
 
 
-def heartbeat(task_id: int, pid: int):
+def heartbeat(task_id: int, pid: int, output_size: int | None = None):
+    conn = get_db()
+    if output_size is None:
+        conn.execute(
+            "UPDATE tasks SET heartbeat_at=?, pid=? WHERE id=?",
+            (time.time(), pid, task_id),
+        )
+    else:
+        conn.execute(
+            "UPDATE tasks SET heartbeat_at=?, pid=?, output_size=? WHERE id=?",
+            (time.time(), pid, output_size, task_id),
+        )
+    conn.commit()
+
+
+def update_output_size(task_id: int, output_size: int):
+    """推进已确认完整写出的输出字节水位（只增不减）。"""
     conn = get_db()
     conn.execute(
-        "UPDATE tasks SET heartbeat_at=?, pid=? WHERE id=?",
-        (time.time(), pid, task_id),
+        "UPDATE tasks SET output_size=? WHERE id=? AND output_size<?",
+        (output_size, task_id, output_size),
     )
     conn.commit()
 
@@ -201,13 +228,26 @@ def list_hits(task_id: int, limit: int, offset: int):
     return rows, total
 
 
-def finish_task(task_id: int, status: str, exit_code: int | None, error: str | None):
+def finish_task(
+    task_id: int,
+    status: str,
+    exit_code: int | None,
+    error: str | None,
+    output_size: int | None = None,
+):
     conn = get_db()
-    conn.execute(
-        "UPDATE tasks SET status=?, exit_code=?, error=?, ended_at=?, heartbeat_at=NULL "
-        "WHERE id=?",
-        (status, exit_code, error, time.time(), task_id),
-    )
+    if output_size is None:
+        conn.execute(
+            "UPDATE tasks SET status=?, exit_code=?, error=?, ended_at=?, "
+            "heartbeat_at=NULL WHERE id=?",
+            (status, exit_code, error, time.time(), task_id),
+        )
+    else:
+        conn.execute(
+            "UPDATE tasks SET status=?, exit_code=?, error=?, ended_at=?, "
+            "heartbeat_at=NULL, output_size=? WHERE id=?",
+            (status, exit_code, error, time.time(), output_size, task_id),
+        )
     conn.commit()
 
 
@@ -217,13 +257,13 @@ def reset_interrupted() -> int:
     conn.execute("BEGIN IMMEDIATE")
     try:
         rows = conn.execute(
-            "SELECT id FROM tasks WHERE status='running'"
+            "SELECT id, output_file FROM tasks WHERE status='running'"
         ).fetchall()
         ids = [r["id"] for r in rows]
         if ids:
             conn.executemany(
                 "UPDATE tasks SET status='pending', pid=NULL, started_at=NULL, "
-                "heartbeat_at=NULL WHERE id=?",
+                "heartbeat_at=NULL, output_size=0 WHERE id=?",
                 [(i,) for i in ids],
             )
             conn.executemany("DELETE FROM hits WHERE task_id=?", [(i,) for i in ids])
@@ -231,4 +271,12 @@ def reset_interrupted() -> int:
     except Exception:
         conn.rollback()
         raise
+    # 旧输出与命中一并作废，重新扫描后从头落盘（失败不阻断启动）
+    for row in rows:
+        try:
+            if row["output_file"]:
+                with open(row["output_file"], "wb"):
+                    pass
+        except OSError as exc:
+            print(f"[storage] 清空旧输出失败 {row['output_file']}: {exc!r}", flush=True)
     return len(ids)

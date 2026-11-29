@@ -28,6 +28,8 @@ services:
       LOG_ROOT: /logs
       INSPECT_SCRIPT: /app/scripts/inspect_logs.py
       WORKER_POLL_INTERVAL: "1"
+      # 单个任务输出文件的字节上限，写满后该巡检判失败并继续处理队列；0=不限
+      MAX_OUTPUT_BYTES: "10485760"
     volumes:
       - inspector-data:/data
       - ./samples:/logs:ro

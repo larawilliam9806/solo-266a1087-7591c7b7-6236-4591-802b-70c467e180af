@@ -19,6 +19,7 @@ const els = {
   hitLoc: document.getElementById("hit-loc"),
   hitContent: document.getElementById("hit-content"),
   output: document.getElementById("output"),
+  outputTip: document.getElementById("output-tip"),
 };
 
 function fmtTime(ts) {
@@ -66,13 +67,25 @@ function renderTask(t) {
     if (t.status === "done") {
       els.tip.hidden = false;
       els.tip.textContent = `巡检已正常结束，退出码 ${t.exit_code}，共命中 ${t.hit_total} 行。`;
+      els.outputTip.hidden = true;
     } else {
       els.tip.hidden = false;
       els.tip.textContent = `巡检以状态 ${t.status} 结束，退出码 ${t.exit_code ?? "-"}：${t.error || "见完整输出"}`;
+      // 仅输出文件类失败时磁盘上才可能残留截断尾行；普通脚本失败输出完整
+      if (t.output_truncated) {
+        els.outputTip.hidden = false;
+        els.outputTip.textContent =
+          `巡检失败，完整输出在故障点截断：仅显示此前已完整写出的日志与命中，` +
+          `截断的尾行不展示。失败原因：${t.error || "未知错误"}`;
+      } else {
+        els.outputTip.hidden = true;
+        els.outputTip.textContent = "";
+      }
     }
   } else {
     els.tip.hidden = false;
     els.tip.textContent = "巡检进行中，页面每 1.5 秒自动刷新；即使网页重启，任务也会在后台继续。";
+    els.outputTip.hidden = true;
   }
 
   // 命中数变化时校正当前位置

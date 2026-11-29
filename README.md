@@ -20,6 +20,8 @@
 │   ├── inspect_logs.py    # 样例巡检脚本：可放慢、可中途报错退出
 │   └── make_samples.py    # 重新生成 samples/ 样例日志
 ├── samples/               # 样例日志目录（只读挂载到容器 /logs）
+├── tests/
+│   └── e2e_failure.py     # 端到端故障演练（仅标准库，python -I 运行）
 ├── data/                  # 运行期数据（SQLite + 完整输出），git 已忽略
 ├── Dockerfile
 ├── docker-compose.yml
@@ -86,7 +88,10 @@ python3 -I run_local.py        # http://127.0.0.1:8000
 | 同目录巡检未结束时重复启动返回原任务 | 应用层先查 active 任务，DB 层再用部分唯一索引 `(log_dir) WHERE status IN ('pending','running')` 兜底并发 |
 | 退出状态和完整输出可查（含停机期间结束的任务） | `tasks.exit_code/status/error/ended_at` 持久化；输出文件与状态均在共享数据卷 |
 | 样例脚本可放慢、可中途报错 | `inspect_logs.py` 读取 `INSPECT_DELAY`、`INSPECT_FAIL_AT` 环境变量，失败时退出码 3 |
-| worker 崩溃后任务不丢失 | worker 启动时把残留 `running` 任务重置为 `pending` 重新排队（`storage.reset_interrupted`） |
+| worker 崩溃后任务不丢失 | worker 启动时把残留 `running` 任务重置为 `pending` 重新排队（`storage.reset_interrupted`），旧输出与命中一并清空后重扫 |
+| 输出文件打不开 / 写失败 / 达到单文件大小上限时不阻塞队列 | worker 捕获输出故障后先 `terminate→wait→kill` 停止并回收扫描脚本，再把当前任务按 `failed` 落库（SQLite 仍可写时），主循环继续认领其它目录的排队任务；上限由 `MAX_OUTPUT_BYTES` 配置（默认 10 MiB，0=不限） |
+| 故障后详情页只显示完整输出，截断尾行不展示 | 每个任务持久化“已确认完整写出”的字节水位 `tasks.output_size`，输出 API 只返回水位以内的字节；此前完整写出的日志与命中照常可查，详情页同时展示失败原因 |
+| 脚本退出码 0 但结束行写不进去也算失败 | worker 在写结束汇总行时再次检查写入结果，失败则置 `failed` 并在 `error` 字段说明 |
 
 ## REST API 摘要
 
@@ -103,11 +108,36 @@ python3 -I run_local.py        # http://127.0.0.1:8000
 ## 任务状态机
 
 ```
-pending ──worker 认领──▶ running ──退出码 0──▶ done
-                                  ├──非 0 退出──▶ failed（exit_code/error 可查）
-                                  └──执行异常───▶ error
+pending ──worker 认领──▶ running ──退出码 0 且结束行落盘成功──▶ done
+                                  ├──非 0 退出──────────────▶ failed（exit_code/error 可查）
+                                  ├──输出文件打不开/写失败/超上限─▶ failed（先回收脚本，队列继续）
+                                  └──执行异常───────────────▶ error
 worker 启动时：残留 running ──重置──▶ pending（重新扫描）
 ```
+
+## 输出故障的隔离与可观测性
+
+单个巡检的输出故障不会影响其它目录：
+
+1. worker 写输出前逐行检查 `MAX_OUTPUT_BYTES`（默认 10 MiB），任何
+   `open/write/fsync` 失败或超限都转为输出故障；
+2. 立即向扫描脚本发 `SIGTERM`，宽限期（`WORKER_STOP_GRACE`，默认 5 秒）
+   后 `SIGKILL`，并 `wait()` 回收，杜绝孤儿进程；
+3. SQLite 仍可写时任务一定落到终态 `failed`，`error` 字段写明原因
+   （打不开、写失败、超上限、结束行写不进等），随后同一 worker 继续
+   处理队列里的其它任务；
+4. `tasks.output_size` 记录“已确认完整写出（含换行）”的字节水位，
+   磁盘上可能残留的截断尾行不会出现在详情页；此前完整写出的日志与
+   对应命中照常浏览。
+
+## 端到端故障演练
+
+```bash
+python3 -I tests/e2e_failure.py
+```
+
+覆盖：正常巡检、输出超上限后队列不阻塞且脚本被回收、输出文件打不开、
+退出码 0 但结束行写失败仍判失败、worker 被强杀后重排队。
 
 ## 重新生成样例日志
 

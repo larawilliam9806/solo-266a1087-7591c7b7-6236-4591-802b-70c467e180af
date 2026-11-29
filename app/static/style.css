@@ -116,5 +116,11 @@ input {
   border-radius: 8px;
   font-size: 13px;
 }
+.tip-danger {
+  margin: 0 0 12px;
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
 a.link { color: #2563eb; text-decoration: none; }
 a.link:hover { text-decoration: underline; }

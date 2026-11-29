@@ -13,7 +13,6 @@ from flask import (
     jsonify,
     render_template,
     request,
-    send_file,
     Response,
 )
 
@@ -71,11 +70,24 @@ def list_log_directories():
 
 
 # ---------------------------------------------------------------- 序列化
+# 输出文件类故障的错误信息前缀，与 worker 中的失败原因对应
+_OUTPUT_ERROR_MARKERS = (
+    "输出文件故障导致巡检失败：",
+    "输出写入失败，巡检已中止：",
+    "巡检结果无法写入输出文件",
+)
+
+
 def task_to_dict(task, hit_total: int | None = None) -> dict:
     data = dict(task)
     if hit_total is None:
         _, hit_total = storage.list_hits(task["id"], 1, 0)
     data["hit_total"] = hit_total
+    data["output_truncated"] = bool(
+        data.get("error")
+        and data["status"] in ("failed", "error")
+        and any(m in data["error"] for m in _OUTPUT_ERROR_MARKERS)
+    )
     try:
         data["params_obj"] = json.loads(task["params"] or "{}")
     except json.JSONDecodeError:
@@ -171,31 +183,57 @@ def api_hits(task_no):
 
 @app.get("/api/tasks/<task_no>/output")
 def api_output(task_no):
-    """完整输出（含网页停机期间产生的部分），支持 Range 与 ?tail= 增量拉取。"""
+    """完整输出（含网页停机期间产生的部分），支持 Range 与 ?tail= 增量拉取。
+
+    只返回 tasks.output_size 水位以内的字节：水位之外可能是输出写失败时
+    残留在磁盘上的截断尾行，按需求不展示。
+    """
     task = storage.get_task_by_no(task_no)
     if task is None:
         abort(404)
     out_path = Path(task["output_file"])
-    if not out_path.exists():
-        return Response("", mimetype="text/plain; charset=utf-8")
+    # 已确认完整写出的字节水位；旧任务无该字段时退回整文件大小
+    try:
+        safe_size = int(task["output_size"] or 0)
+    except (KeyError, TypeError, ValueError):
+        safe_size = 0
+    file_size = out_path.stat().st_size if out_path.exists() else 0
+    if not safe_size:
+        safe_size = file_size
+    safe_size = min(safe_size, file_size)
+
+    if not out_path.exists() or safe_size == 0:
+        return Response(
+            b"",
+            mimetype="text/plain; charset=utf-8",
+            headers={"X-Output-Offset": "0", "X-Output-Size": "0"},
+        )
+
     tail = request.args.get("tail")
     if tail is not None:
         try:
             skip = max(0, int(tail))
         except ValueError:
             abort(400, description="tail 参数非法")
-        size = out_path.stat().st_size
+        offset = min(skip, safe_size)
         with out_path.open("rb") as fh:
-            fh.seek(min(skip, size))
-            chunk = fh.read()
+            fh.seek(offset)
+            chunk = fh.read(safe_size - offset)
         return Response(
             chunk,
             mimetype="text/plain; charset=utf-8",
-            headers={"X-Output-Offset": str(min(skip, size)),
-                     "X-Output-Size": str(size)},
+            headers={"X-Output-Offset": str(offset),
+                     "X-Output-Size": str(safe_size)},
         )
-    return send_file(out_path, mimetype="text/plain; charset=utf-8",
-                     conditional=True)
+
+    with out_path.open("rb") as fh:
+        fh.seek(0)
+        data = fh.read(safe_size)
+    return Response(
+        data,
+        mimetype="text/plain; charset=utf-8",
+        headers={"X-Output-Size": str(safe_size)},
+    )
 
 
 @app.get("/healthz")

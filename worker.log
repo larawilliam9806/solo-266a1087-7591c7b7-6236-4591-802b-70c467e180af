@@ -1,0 +1,5 @@
+[worker] 就绪，巡检脚本: /nonexistent/inspect.py，单输出上限: 10485760 字节
+[worker] 开始任务 insp-20261129231801-a79a0312 目录=/workspace/samples/service-a
+[worker] 任务 insp-20261129231801-a79a0312 结束
+[worker] 收到信号 15，等待当前任务结束后退出…
+[worker] 已退出
